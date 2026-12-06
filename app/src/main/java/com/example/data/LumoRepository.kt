@@ -9,6 +9,7 @@ import com.example.model.PublicProfile
 import com.example.model.UserAccount
 import com.example.model.VideoCall
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -26,18 +27,33 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
-class LumoRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+class LumoRepository private constructor(
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    isLocalMode: Boolean
 ) {
+    private val localStore: LocalLumoStore? =
+        if (isLocalMode || db == null || auth == null) LocalLumoStore() else null
+
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(db, auth, false)
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+            FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+        } else null,
+        auth = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) Firebase.auth else null,
+        isLocalMode = FirebaseApp.getApps(context.applicationContext).isEmpty()
     )
 
+    companion object {
+        fun local(): LumoRepository = LumoRepository(db = null, auth = null, isLocalMode = true)
+    }
+
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firestore is not initialized.")
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -48,6 +64,8 @@ class LumoRepository(
         displayName: String,
         email: String?
     ): Result<Unit> {
+        localStore?.let { return it.ensureUserInitialized(userId, displayName, email) }
+        val activeDb = requireDb()
         val accountPath = "users/$userId"
         val profilePath = "profiles/$userId"
         return try {
@@ -55,7 +73,7 @@ class LumoRepository(
             check(uid == userId) { "Signed-in user mismatch" }
             val safeName = displayName.trim().ifBlank { "Creator" }.take(60)
 
-            val accountRef = db.collection("users").document(uid)
+            val accountRef = activeDb.collection("users").document(uid)
             val accountSnap = accountRef.get().await()
             if (!accountSnap.exists()) {
                 val accountPayload = mapOf(
@@ -70,7 +88,7 @@ class LumoRepository(
                 accountRef.set(accountPayload).await()
             }
 
-            val profileRef = db.collection("profiles").document(uid)
+            val profileRef = activeDb.collection("profiles").document(uid)
             val profileSnap = profileRef.get().await()
             if (!profileSnap.exists()) {
                 val avatarChoices = listOf("south_asian", "east_asian", "afro_latina")
@@ -104,57 +122,60 @@ class LumoRepository(
         }
     }
 
-    fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
-        val uid = requireUserId()
-        check(uid == userId)
-        val path = "users/$uid"
-        emitAll(
-            db.collection("users").document(uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.GET, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeUserAccount(userId: String): Flow<UserAccount?> =
+        localStore?.observeUserAccount() ?: flow {
+            val uid = requireUserId()
+            check(uid == userId)
+            val path = "users/$uid"
+            emitAll(
+                requireDb().collection("users").document(uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.GET, path, uid)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeMyProfile(userId: String): Flow<PublicProfile?> = flow {
-        val uid = requireUserId()
-        check(uid == userId)
-        val path = "profiles/$uid"
-        emitAll(
-            db.collection("profiles").document(uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.GET, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeMyProfile(userId: String): Flow<PublicProfile?> =
+        localStore?.observeMyProfile() ?: flow {
+            val uid = requireUserId()
+            check(uid == userId)
+            val path = "profiles/$uid"
+            emitAll(
+                requireDb().collection("profiles").document(uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.GET, path, uid)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeDiscoverableProfiles(): Flow<List<PublicProfile>> = flow {
-        val uid = requireUserId()
-        val path = "profiles"
-        emitAll(
-            db.collection("profiles")
-                .whereEqualTo("discoverable", true)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.online }
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeDiscoverableProfiles(): Flow<List<PublicProfile>> =
+        localStore?.observeDiscoverableProfiles() ?: flow {
+            val uid = requireUserId()
+            val path = "profiles"
+            emitAll(
+                requireDb().collection("profiles")
+                    .whereEqualTo("discoverable", true)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.online }
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.LIST, path, uid)
+                        throw error
+                    }
+            )
+        }
 
     suspend fun updateProfile(
         displayName: String,
@@ -165,14 +186,16 @@ class LumoRepository(
         discoverable: Boolean,
         online: Boolean
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid
+        localStore?.let { return it.updateProfile(displayName, bio, country, category, avatarKey, discoverable, online) }
+        val activeDb = requireDb()
+        val uid = auth?.currentUser?.uid
         val path = "profiles/${uid ?: "unauthenticated"}"
         return try {
             val activeUid = requireUserId()
             val safeName = displayName.trim().take(60)
             require(safeName.isNotEmpty()) { "Display name is required" }
             val safeCategory = if (category in setOf("Chat", "Music", "Global", "Art", "Lifestyle")) category else "Chat"
-            db.collection("profiles").document(activeUid).update(
+            activeDb.collection("profiles").document(activeUid).update(
                 mapOf(
                     "displayName" to safeName,
                     "bio" to bio.trim().take(200),
@@ -184,7 +207,7 @@ class LumoRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            db.collection("users").document(activeUid).update(
+            activeDb.collection("users").document(activeUid).update(
                 mapOf(
                     "displayName" to safeName,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -200,12 +223,14 @@ class LumoRepository(
     }
 
     suspend fun setLanguage(languageCode: String): Result<Unit> {
-        val uid = auth.currentUser?.uid
+        localStore?.let { return it.setLanguage(languageCode) }
+        val activeDb = requireDb()
+        val uid = auth?.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
         return try {
             val activeUid = requireUserId()
             val validLang = if (languageCode == "bn") "bn" else "en"
-            db.collection("users").document(activeUid).update(
+            activeDb.collection("users").document(activeUid).update(
                 mapOf(
                     "preferredLanguage" to validLang,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -221,11 +246,13 @@ class LumoRepository(
     }
 
     suspend fun setOnlineStatus(online: Boolean): Result<Unit> {
-        val uid = auth.currentUser?.uid
+        localStore?.let { return it.setOnlineStatus(online) }
+        val activeDb = requireDb()
+        val uid = auth?.currentUser?.uid
         val path = "profiles/${uid ?: "unauthenticated"}"
         return try {
             val activeUid = requireUserId()
-            db.collection("profiles").document(activeUid).update(
+            activeDb.collection("profiles").document(activeUid).update(
                 mapOf(
                     "online" to online,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -242,39 +269,41 @@ class LumoRepository(
 
     // --- 2. Live Rooms & Live Chat ---
 
-    fun observeLiveRooms(): Flow<List<LiveRoom>> = flow {
-        val uid = requireUserId()
-        val path = "rooms"
-        emitAll(
-            db.collection("rooms")
-                .whereEqualTo("status", "live")
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(LiveRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeLiveRooms(): Flow<List<LiveRoom>> =
+        localStore?.observeLiveRooms() ?: flow {
+            val uid = requireUserId()
+            val path = "rooms"
+            emitAll(
+                requireDb().collection("rooms")
+                    .whereEqualTo("status", "live")
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(LiveRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.LIST, path, uid)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeRoom(roomId: String): Flow<LiveRoom?> = flow {
-        val uid = requireUserId()
-        val path = "rooms/$roomId"
-        emitAll(
-            db.collection("rooms").document(roomId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(LiveRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.GET, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeRoom(roomId: String): Flow<LiveRoom?> =
+        localStore?.observeRoom(roomId) ?: flow {
+            val uid = requireUserId()
+            val path = "rooms/$roomId"
+            emitAll(
+                requireDb().collection("rooms").document(roomId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObject(LiveRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.GET, path, uid)
+                        throw error
+                    }
+            )
+        }
 
     suspend fun createLiveRoom(
         hostName: String,
@@ -282,7 +311,8 @@ class LumoRepository(
         category: String,
         coverKey: String
     ): Result<String> {
-        val docRef = db.collection("rooms").document()
+        localStore?.let { return it.createLiveRoom(hostName, title, category, coverKey) }
+        val docRef = requireDb().collection("rooms").document()
         return try {
             val uid = requireUserId()
             val safeTitle = title.trim().ifBlank { "Free Live Hangout" }.take(80)
@@ -314,10 +344,11 @@ class LumoRepository(
     }
 
     suspend fun endLiveRoom(roomId: String): Result<Unit> {
+        localStore?.let { return it.endLiveRoom(roomId) }
         val path = "rooms/$roomId"
         return try {
             requireUserId()
-            db.collection("rooms").document(roomId).update(
+            requireDb().collection("rooms").document(roomId).update(
                 mapOf(
                     "status" to "ended",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -333,17 +364,19 @@ class LumoRepository(
     }
 
     suspend fun sendRoomReaction(roomId: String, senderName: String, emojiLabel: String): Result<Unit> {
+        localStore?.let { return it.sendRoomReaction(roomId, senderName, emojiLabel) }
+        val activeDb = requireDb()
         val roomPath = "rooms/$roomId"
         return try {
             val uid = requireUserId()
-            db.collection("rooms").document(roomId).update(
+            activeDb.collection("rooms").document(roomId).update(
                 mapOf(
                     "likeCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
-            val msgRef = db.collection("rooms").document(roomId).collection("messages").document()
+            val msgRef = activeDb.collection("rooms").document(roomId).collection("messages").document()
             msgRef.set(
                 mapOf(
                     "roomId" to roomId,
@@ -364,10 +397,11 @@ class LumoRepository(
     }
 
     suspend fun adjustViewerCount(roomId: String, delta: Long): Result<Unit> {
+        localStore?.let { return it.adjustViewerCount(roomId, delta) }
         val path = "rooms/$roomId"
         return try {
             requireUserId()
-            db.collection("rooms").document(roomId).update(
+            requireDb().collection("rooms").document(roomId).update(
                 mapOf(
                     "viewerCount" to FieldValue.increment(delta),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -382,24 +416,25 @@ class LumoRepository(
         }
     }
 
-    fun observeRoomMessages(roomId: String): Flow<List<ChatMessage>> = flow {
-        val uid = requireUserId()
-        val path = "rooms/$roomId/messages"
-        emitAll(
-            db.collection("rooms").document(roomId).collection("messages")
-                .whereEqualTo("roomId", roomId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
-                        .takeLast(80)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeRoomMessages(roomId: String): Flow<List<ChatMessage>> =
+        localStore?.observeRoomMessages(roomId) ?: flow {
+            val uid = requireUserId()
+            val path = "rooms/$roomId/messages"
+            emitAll(
+                requireDb().collection("rooms").document(roomId).collection("messages")
+                    .whereEqualTo("roomId", roomId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                            .takeLast(80)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.LIST, path, uid)
+                        throw error
+                    }
+            )
+        }
 
     suspend fun sendRoomMessage(
         roomId: String,
@@ -407,7 +442,8 @@ class LumoRepository(
         text: String,
         messageType: String = "chat"
     ): Result<Unit> {
-        val msgRef = db.collection("rooms").document(roomId).collection("messages").document()
+        localStore?.let { return it.sendRoomMessage(roomId, senderName, text, messageType) }
+        val msgRef = requireDb().collection("rooms").document(roomId).collection("messages").document()
         return try {
             val uid = requireUserId()
             val cleanText = text.trim().take(300)
@@ -434,47 +470,50 @@ class LumoRepository(
 
     // --- 3. 1-on-1 Free Video Calls & WebRTC Signaling ---
 
-    fun observeMyCalls(userId: String): Flow<List<VideoCall>> = flow {
-        val uid = requireUserId()
-        check(uid == userId)
-        val path = "calls"
-        emitAll(
-            db.collection("calls")
-                .whereArrayContains("participantUids", uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(VideoCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeMyCalls(userId: String): Flow<List<VideoCall>> =
+        localStore?.observeMyCalls() ?: flow {
+            val uid = requireUserId()
+            check(uid == userId)
+            val path = "calls"
+            emitAll(
+                requireDb().collection("calls")
+                    .whereArrayContains("participantUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(VideoCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.LIST, path, uid)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeCall(callId: String): Flow<VideoCall?> = flow {
-        val uid = requireUserId()
-        val path = "calls/$callId"
-        emitAll(
-            db.collection("calls").document(callId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(VideoCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.GET, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeCall(callId: String): Flow<VideoCall?> =
+        localStore?.observeCall(callId) ?: flow {
+            val uid = requireUserId()
+            val path = "calls/$callId"
+            emitAll(
+                requireDb().collection("calls").document(callId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObject(VideoCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.GET, path, uid)
+                        throw error
+                    }
+            )
+        }
 
     suspend fun createDirectCall(
         callerName: String,
         calleeId: String,
         calleeName: String
     ): Result<String> {
-        val docRef = db.collection("calls").document()
+        localStore?.let { return it.createDirectCall(callerName, calleeId, calleeName) }
+        val docRef = requireDb().collection("calls").document()
         return try {
             val uid = requireUserId()
             val payload = mapOf(
@@ -499,11 +538,12 @@ class LumoRepository(
     }
 
     suspend fun joinCallByCode(callCode: String, guestName: String): Result<String> {
+        localStore?.let { return it.joinCallByCode(callCode, guestName) }
         val cleanCode = callCode.trim().uppercase()
         return try {
             val uid = requireUserId()
             require(cleanCode.length in 4..12) { "Enter a valid call code" }
-            val querySnap = db.collection("calls")
+            val querySnap = requireDb().collection("calls")
                 .whereEqualTo("callCode", cleanCode)
                 .whereEqualTo("status", "waiting")
                 .get()
@@ -533,10 +573,11 @@ class LumoRepository(
     }
 
     suspend fun updateCallOffer(callId: String, offerSdp: String): Result<Unit> {
+        localStore?.let { return it.updateCallOffer(callId, offerSdp) }
         val path = "calls/$callId"
         return try {
             requireUserId()
-            db.collection("calls").document(callId).update(
+            requireDb().collection("calls").document(callId).update(
                 mapOf(
                     "offerSdp" to offerSdp.take(25000),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -552,6 +593,7 @@ class LumoRepository(
     }
 
     suspend fun answerCall(callId: String, answerSdp: String? = null): Result<Unit> {
+        localStore?.let { return it.answerCall(callId, answerSdp) }
         val path = "calls/$callId"
         return try {
             requireUserId()
@@ -562,7 +604,7 @@ class LumoRepository(
             if (!answerSdp.isNullOrBlank()) {
                 payload["answerSdp"] = answerSdp.take(25000)
             }
-            db.collection("calls").document(callId).update(payload).await()
+            requireDb().collection("calls").document(callId).update(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -573,10 +615,11 @@ class LumoRepository(
     }
 
     suspend fun endCall(callId: String): Result<Unit> {
+        localStore?.let { return it.endCall(callId) }
         val path = "calls/$callId"
         return try {
             requireUserId()
-            db.collection("calls").document(callId).update(
+            requireDb().collection("calls").document(callId).update(
                 mapOf(
                     "status" to "ended",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -591,23 +634,24 @@ class LumoRepository(
         }
     }
 
-    fun observeIceCandidates(callId: String, currentUserId: String): Flow<List<IceCandidateRecord>> = flow {
-        val uid = requireUserId()
-        check(uid == currentUserId)
-        val path = "calls/$callId/candidates"
-        emitAll(
-            db.collection("calls").document(callId).collection("candidates")
-                .whereArrayContains("participantUids", uid)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(IceCandidateRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(error, OperationType.LIST, path, uid)
-                    throw error
-                }
-        )
-    }
+    fun observeIceCandidates(callId: String, currentUserId: String): Flow<List<IceCandidateRecord>> =
+        localStore?.observeIceCandidates(callId) ?: flow {
+            val uid = requireUserId()
+            check(uid == currentUserId)
+            val path = "calls/$callId/candidates"
+            emitAll(
+                requireDb().collection("calls").document(callId).collection("candidates")
+                    .whereArrayContains("participantUids", uid)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(IceCandidateRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }
+                    .catch { error ->
+                        logStreamErrorIfActive(error, OperationType.LIST, path, uid)
+                        throw error
+                    }
+            )
+        }
 
     suspend fun sendIceCandidate(
         callId: String,
@@ -616,7 +660,8 @@ class LumoRepository(
         sdpMLineIndex: Int,
         candidate: String
     ): Result<Unit> {
-        val candRef = db.collection("calls").document(callId).collection("candidates").document()
+        localStore?.let { return it.sendIceCandidate(callId, participantUids, sdpMid, sdpMLineIndex, candidate) }
+        val candRef = requireDb().collection("calls").document(callId).collection("candidates").document()
         return try {
             val uid = requireUserId()
             val safeParticipants = (participantUids + uid).distinct().take(2)
@@ -643,11 +688,13 @@ class LumoRepository(
     // --- 4. Safety: Block & Report ---
 
     suspend fun blockUser(targetUid: String): Result<Unit> {
-        val uid = auth.currentUser?.uid
+        localStore?.let { return it.blockUser(targetUid) }
+        val activeDb = requireDb()
+        val uid = auth?.currentUser?.uid
         val path = "users/${uid ?: "unauthenticated"}"
         return try {
             val activeUid = requireUserId()
-            db.collection("users").document(activeUid).update(
+            activeDb.collection("users").document(activeUid).update(
                 mapOf(
                     "blockedUids" to FieldValue.arrayUnion(targetUid),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -663,7 +710,8 @@ class LumoRepository(
     }
 
     suspend fun submitReport(targetId: String, targetType: String, reason: String): Result<Unit> {
-        val docRef = db.collection("reports").document()
+        localStore?.let { return it.submitReport(reason) }
+        val docRef = requireDb().collection("reports").document()
         return try {
             val uid = requireUserId()
             val cleanReason = reason.trim().take(200)
@@ -698,7 +746,7 @@ class LumoRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) return
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }

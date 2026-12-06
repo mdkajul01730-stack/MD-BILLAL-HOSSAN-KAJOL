@@ -90,8 +90,8 @@ import com.example.ui.theme.ObsidianSurfaceHigh
 import com.example.ui.theme.VioletSecondary
 import com.example.ui.viewmodel.LumoViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -118,46 +118,92 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
+fun AppNavigation(auth: FirebaseAuth? = null) {
+    val context = LocalContext.current
+    val firebaseReady = remember(context, auth) {
+        auth != null || FirebaseApp.getApps(context).isNotEmpty()
+    }
+    val activeAuth = remember(firebaseReady, auth) {
+        if (!firebaseReady) null else auth ?: runCatching { Firebase.auth }.getOrNull()
+    }
+    var currentUser by remember(activeAuth) { mutableStateOf(activeAuth?.currentUser) }
+    var localModeActive by remember { mutableStateOf(false) }
 
-    DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUser = firebaseAuth.currentUser
+    if (activeAuth != null) {
+        DisposableEffect(activeAuth) {
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                currentUser = firebaseAuth.currentUser
+            }
+            activeAuth.addAuthStateListener(listener)
+            onDispose { activeAuth.removeAuthStateListener(listener) }
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = auth.currentUser })
-    } else {
-        key(user.uid) {
-            AuthenticatedLumoApp(user = user)
+    when {
+        user != null -> {
+            key(user.uid) {
+                AuthenticatedLumoApp(
+                    userId = user.uid,
+                    initialDisplayName = user.displayName ?: "Creator",
+                    initialEmail = user.email,
+                    isLocalMode = false,
+                    onExitLocalMode = {}
+                )
+            }
+        }
+
+        localModeActive -> {
+            key("local_guest") {
+                AuthenticatedLumoApp(
+                    userId = "local_guest",
+                    initialDisplayName = "Creator",
+                    initialEmail = null,
+                    isLocalMode = true,
+                    onExitLocalMode = { localModeActive = false }
+                )
+            }
+        }
+
+        else -> {
+            AuthScreen(
+                onAuthSuccess = { currentUser = activeAuth?.currentUser },
+                isFirebaseConfigured = firebaseReady && activeAuth != null,
+                onContinueLocal = { localModeActive = true }
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedLumoApp(user: FirebaseUser) {
+private fun AuthenticatedLumoApp(
+    userId: String,
+    initialDisplayName: String,
+    initialEmail: String?,
+    isLocalMode: Boolean,
+    onExitLocalMode: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
 
     val viewModel: LumoViewModel = viewModel(
-        key = user.uid,
+        key = "${userId}_$isLocalMode",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val repository = if (isLocalMode) {
+                    LumoRepository.local()
+                } else {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    LumoRepository(FirebaseFirestore.getInstance(databaseId))
+                }
                 LumoViewModel(
-                    repository = LumoRepository(db),
-                    currentUserId = user.uid,
-                    initialDisplayName = user.displayName ?: "Creator",
-                    initialEmail = user.email
+                    repository = repository,
+                    currentUserId = userId,
+                    initialDisplayName = initialDisplayName,
+                    initialEmail = initialEmail
                 )
             }
         }
@@ -198,7 +244,7 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
         val calls = (myCallsState as? UiState.Success)?.data ?: emptyList()
         calls.firstOrNull { call ->
             call.status == "ringing" &&
-                call.calleeId == user.uid &&
+                call.calleeId == userId &&
                 call.callerId !in blockedUids &&
                 destination !is LumoDestination.VideoCallRoom
         }
@@ -208,7 +254,7 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
         is LumoDestination.LiveRoom -> {
             LiveRoomScreen(
                 roomId = dest.roomId,
-                currentUserId = user.uid,
+                currentUserId = userId,
                 copy = copy,
                 roomState = activeRoomState,
                 messagesState = activeRoomMessagesState,
@@ -227,7 +273,7 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
         is LumoDestination.VideoCallRoom -> {
             VideoCallScreen(
                 callId = dest.callId,
-                currentUserId = user.uid,
+                currentUserId = userId,
                 copy = copy,
                 callState = activeCallState,
                 iceCandidatesState = activeIceState,
@@ -390,7 +436,7 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
                             blockedUids = blockedUids,
                             onSelectCategory = viewModel::selectCategory,
                             onOpenLiveRoom = { room ->
-                                val isHost = room.hostId == user.uid
+                                val isHost = room.hostId == userId
                                 viewModel.enterLiveRoom(room.id, isHost)
                                 destination = LumoDestination.LiveRoom(room.id)
                             },
@@ -405,7 +451,7 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
                         LumoTab.CALLS -> PeopleCallScreen(
                             copy = copy,
                             language = language,
-                            currentUserId = user.uid,
+                            currentUserId = userId,
                             profilesState = profilesState,
                             spotlights = viewModel.communitySpotlights,
                             blockedUids = blockedUids,
@@ -458,7 +504,11 @@ private fun AuthenticatedLumoApp(user: FirebaseUser) {
                             },
                             onSignOut = {
                                 viewModel.prepareSignOut()
-                                signOut(credentialManager, scope)
+                                if (isLocalMode) {
+                                    onExitLocalMode()
+                                } else {
+                                    signOut(credentialManager, scope)
+                                }
                             }
                         )
                     }
