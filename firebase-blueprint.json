@@ -1,0 +1,336 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account preferences, language, and blocked users list.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private Google account email."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "bn"],
+          "description": "Preferred UI language code."
+        },
+        "blockedUids": {
+          "type": "array",
+          "description": "Bounded list of blocked user UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on last update."
+        }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "blockedUids", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public discoverable creator/caller profile without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short bio or mood status."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Chat", "Music", "Global", "Art", "Lifestyle"],
+          "description": "Primary interest category."
+        },
+        "country": {
+          "type": "string",
+          "description": "Country or region label."
+        },
+        "avatarKey": {
+          "type": "string",
+          "description": "Preset avatar art key or empty."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether the profile appears in the free video call directory."
+        },
+        "online": {
+          "type": "boolean",
+          "description": "Whether the user is currently available for calls."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": ["userId", "displayName", "category", "discoverable", "online", "createdAt", "updatedAt"]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "A free community live stream video room.",
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "description": "Host user UID."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Host display name."
+        },
+        "title": {
+          "type": "string",
+          "description": "Live stream title."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Trending", "Music", "Chat", "Global", "Art"],
+          "description": "Stream category."
+        },
+        "coverKey": {
+          "type": "string",
+          "description": "Artwork key for stream thumbnail."
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Short shareable room code."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "ended"],
+          "description": "Lifecycle status of the live stream."
+        },
+        "viewerCount": {
+          "type": "integer",
+          "description": "Active viewer count."
+        },
+        "likeCount": {
+          "type": "integer",
+          "description": "Free heart reactions count."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when stream started."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["hostId", "hostName", "title", "category", "coverKey", "roomCode", "status", "viewerCount", "likeCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time live chat message or free reaction inside a live room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent live room ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Sender UID."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message or reaction text."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["chat", "reaction", "join"],
+          "description": "Type of live room message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was sent."
+        }
+      },
+      "required": ["roomId", "senderId", "senderName", "text", "messageType", "createdAt"]
+    },
+    "VideoCall": {
+      "title": "VideoCall",
+      "description": "1-on-1 free WebRTC video call signaling session.",
+      "type": "object",
+      "properties": {
+        "callerId": {
+          "type": "string",
+          "description": "Caller UID."
+        },
+        "callerName": {
+          "type": "string",
+          "description": "Caller display name."
+        },
+        "calleeId": {
+          "type": "string",
+          "description": "Callee UID or empty while waiting for code join."
+        },
+        "calleeName": {
+          "type": "string",
+          "description": "Callee display name."
+        },
+        "callCode": {
+          "type": "string",
+          "description": "Short invite code for joining the call."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "UIDs of participants in this call (max 2)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ringing", "waiting", "active", "ended"],
+          "description": "Call lifecycle state."
+        },
+        "offerSdp": {
+          "type": "string",
+          "description": "Optional WebRTC SDP offer."
+        },
+        "answerSdp": {
+          "type": "string",
+          "description": "Optional WebRTC SDP answer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when call was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last signaling update."
+        }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "callCode", "participantUids", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidateRecord": {
+      "title": "IceCandidateRecord",
+      "description": "WebRTC ICE candidate for a 1-on-1 video call.",
+      "type": "object",
+      "properties": {
+        "callId": {
+          "type": "string",
+          "description": "Parent call ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Sender UID."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Denormalized participant UIDs from parent call."
+        },
+        "sdpMid": {
+          "type": "string",
+          "description": "SDP media stream ID."
+        },
+        "sdpMLineIndex": {
+          "type": "integer",
+          "description": "SDP m-line index."
+        },
+        "candidate": {
+          "type": "string",
+          "description": "ICE candidate string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp."
+        }
+      },
+      "required": ["callId", "senderId", "participantUids", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Safety report submitted by a user.",
+      "type": "object",
+      "properties": {
+        "reporterId": {
+          "type": "string",
+          "description": "Reporter UID."
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Target room or user ID."
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["room", "user", "message"],
+          "description": "Type of reported target."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason for report."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp."
+        }
+      },
+      "required": ["reporterId", "targetId", "targetType", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account data isolated to owner."
+    },
+    "/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public discoverable caller and creator profiles without PII."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Free live video stream rooms."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time live chat messages and free reactions in a room."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/VideoCall" },
+      "description": "1-on-1 free WebRTC video call signaling sessions."
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "WebRTC ICE candidates for a video call."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "User safety reports."
+    }
+  }
+}

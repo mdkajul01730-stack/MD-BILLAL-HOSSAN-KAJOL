@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">LumoLive</string>
+    <string name="tagline_free">100% Free • No Coins Required</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="welcome_title">Live Video &amp; Free Calls</string>
+    <string name="welcome_subtitle">Go live, chat in real time, and make 1-on-1 video calls with friends worldwide without coins or fees.</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_calls">Video Call</string>
+    <string name="nav_profile">Profile</string>
+    <string name="go_live">Go Live</string>
+    <string name="join_by_code">Join with Call Code</string>
+    <string name="create_call_code">Create Free Call Code</string>
+    <string name="camera_permission_title">Camera &amp; Microphone Needed</string>
+    <string name="camera_permission_desc">Allow camera and microphone access to broadcast live video and talk on free video calls.</string>
+    <string name="grant_permissions">Allow Camera &amp; Mic</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+</resources>

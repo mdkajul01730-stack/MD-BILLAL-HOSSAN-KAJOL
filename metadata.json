@@ -1,0 +1,8 @@
+{
+  "name": "Remix LumoLive",
+  "description": "Free live video chat, community live streams, and real-time 1-on-1 video calls with no coins or fees.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
