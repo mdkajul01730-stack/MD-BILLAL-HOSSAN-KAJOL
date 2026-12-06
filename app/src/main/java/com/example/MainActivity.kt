@@ -15,13 +15,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VideoCall
@@ -68,8 +69,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.CommunityDirectoryData
+import com.example.data.LocalAccountStorage
 import com.example.data.LumoRepository
 import com.example.model.AppLanguage
+import com.example.model.CreatorSpotlight
 import com.example.model.UiState
 import com.example.model.stringsFor
 import com.example.ui.auth.AuthScreen
@@ -77,6 +81,9 @@ import com.example.ui.auth.signOut
 import com.example.ui.components.FreeBadge
 import com.example.ui.components.GoLiveDialog
 import com.example.ui.components.IncomingCallBanner
+import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.screens.ChatHistoryScreen
+import com.example.ui.screens.DirectChatScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.LiveRoomScreen
 import com.example.ui.screens.PeopleCallScreen
@@ -96,13 +103,18 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class LumoTab {
-    LIVE, CALLS, PROFILE
+    LIVE, CALLS, CHATS, PROFILE
 }
 
 private sealed interface LumoDestination {
     data object Home : LumoDestination
     data class LiveRoom(val roomId: String) : LumoDestination
     data class VideoCallRoom(val callId: String) : LumoDestination
+    data class DirectChat(
+        val peerId: String,
+        val peerName: String,
+        val peerCoverKey: String
+    ) : LumoDestination
 }
 
 class MainActivity : ComponentActivity() {
@@ -120,6 +132,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppNavigation(auth: FirebaseAuth? = null) {
     val context = LocalContext.current
+    val storage = remember(context) { LocalAccountStorage(context) }
+    var localSession by remember { mutableStateOf(storage.loadSession()) }
+
     val firebaseReady = remember(context, auth) {
         auth != null || FirebaseApp.getApps(context).isNotEmpty()
     }
@@ -127,7 +142,6 @@ fun AppNavigation(auth: FirebaseAuth? = null) {
         if (!firebaseReady) null else auth ?: runCatching { Firebase.auth }.getOrNull()
     }
     var currentUser by remember(activeAuth) { mutableStateOf(activeAuth?.currentUser) }
-    var localModeActive by remember { mutableStateOf(false) }
 
     if (activeAuth != null) {
         DisposableEffect(activeAuth) {
@@ -153,14 +167,17 @@ fun AppNavigation(auth: FirebaseAuth? = null) {
             }
         }
 
-        localModeActive -> {
-            key("local_guest") {
+        localSession.isSignedIn -> {
+            key(localSession.userId) {
                 AuthenticatedLumoApp(
-                    userId = "local_guest",
-                    initialDisplayName = "Creator",
-                    initialEmail = null,
+                    userId = localSession.userId,
+                    initialDisplayName = localSession.displayName,
+                    initialEmail = localSession.email.ifBlank { null },
                     isLocalMode = true,
-                    onExitLocalMode = { localModeActive = false }
+                    onExitLocalMode = {
+                        storage.signOutSession()
+                        localSession = storage.loadSession()
+                    }
                 )
             }
         }
@@ -169,7 +186,9 @@ fun AppNavigation(auth: FirebaseAuth? = null) {
             AuthScreen(
                 onAuthSuccess = { currentUser = activeAuth?.currentUser },
                 isFirebaseConfigured = firebaseReady && activeAuth != null,
-                onContinueLocal = { localModeActive = true }
+                onContinueLocal = { signedInSession ->
+                    localSession = signedInSession
+                }
             )
         }
     }
@@ -194,7 +213,7 @@ private fun AuthenticatedLumoApp(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val repository = if (isLocalMode) {
-                    LumoRepository.local()
+                    LumoRepository.local(app.applicationContext)
                 } else {
                     val databaseId = app.getString(R.string.firestore_database_id)
                     LumoRepository(FirebaseFirestore.getInstance(databaseId))
@@ -214,11 +233,13 @@ private fun AuthenticatedLumoApp(
     val roomsState by viewModel.liveRoomsState.collectAsStateWithLifecycle()
     val profilesState by viewModel.discoverableProfilesState.collectAsStateWithLifecycle()
     val myCallsState by viewModel.myCallsState.collectAsStateWithLifecycle()
+    val chatThreadsState by viewModel.chatThreadsState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val activeRoomState by viewModel.activeRoomState.collectAsStateWithLifecycle()
     val activeRoomMessagesState by viewModel.activeRoomMessagesState.collectAsStateWithLifecycle()
     val activeCallState by viewModel.activeCallState.collectAsStateWithLifecycle()
     val activeIceState by viewModel.activeIceCandidatesState.collectAsStateWithLifecycle()
+    val activeDirectMessagesState by viewModel.activeDirectMessagesState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
     val account = (accountState as? UiState.Success)?.data
@@ -255,11 +276,19 @@ private fun AuthenticatedLumoApp(
             LiveRoomScreen(
                 roomId = dest.roomId,
                 currentUserId = userId,
+                currentDisplayName = viewModel.currentDisplayName(),
+                language = language,
                 copy = copy,
                 roomState = activeRoomState,
                 messagesState = activeRoomMessagesState,
                 onSendMessage = { text -> viewModel.sendLiveChat(dest.roomId, text) },
                 onSendReaction = { emoji -> viewModel.sendFreeReaction(dest.roomId, emoji) },
+                onSendGift = { hostName, gift, combo ->
+                    viewModel.sendLiveGift(dest.roomId, hostName, gift, combo)
+                },
+                onCommunityPulse = { sender, text ->
+                    viewModel.sendLiveCommunityPulse(dest.roomId, sender, text)
+                },
                 onReportRoom = { targetId, reason -> viewModel.reportContent(targetId, "room", reason) },
                 onBlockHost = { hostUid -> viewModel.blockUser(hostUid) },
                 onLeaveRoom = { isHost ->
@@ -274,6 +303,8 @@ private fun AuthenticatedLumoApp(
             VideoCallScreen(
                 callId = dest.callId,
                 currentUserId = userId,
+                currentDisplayName = viewModel.currentDisplayName(),
+                language = language,
                 copy = copy,
                 callState = activeCallState,
                 iceCandidatesState = activeIceState,
@@ -282,6 +313,9 @@ private fun AuthenticatedLumoApp(
                 onPublishIceCandidate = { participants, sdpMid, mLineIndex, cand ->
                     viewModel.publishIceCandidate(dest.callId, participants, sdpMid, mLineIndex, cand)
                 },
+                onSendGift = { peerId, peerName, coverKey, gift, combo ->
+                    viewModel.sendGiftToPerson(peerId, peerName, coverKey, gift, combo)
+                },
                 onShowMessage = { msg -> viewModel.showStatus(msg) },
                 onEndCall = {
                     viewModel.declineOrEndCall(dest.callId)
@@ -289,6 +323,69 @@ private fun AuthenticatedLumoApp(
                 },
                 onCallEndedRemotely = {
                     viewModel.clearActiveCallSelection()
+                    destination = LumoDestination.Home
+                }
+            )
+            return
+        }
+
+        is LumoDestination.DirectChat -> {
+            DirectChatScreen(
+                peerId = dest.peerId,
+                peerName = dest.peerName,
+                peerCoverKey = dest.peerCoverKey,
+                currentDisplayName = viewModel.currentDisplayName(),
+                language = language,
+                copy = copy,
+                messagesState = activeDirectMessagesState,
+                onSendMessage = { text ->
+                    viewModel.sendDirectMessage(dest.peerId, dest.peerName, dest.peerCoverKey, text)
+                },
+                onSendGift = { gift, combo ->
+                    viewModel.sendGiftToPerson(dest.peerId, dest.peerName, dest.peerCoverKey, gift, combo)
+                },
+                onStartVideoCall = {
+                    val creator = CommunityDirectoryData.findCreator(dest.peerId)
+                        ?: CommunityDirectoryData.findCreator(dest.peerName)
+                        ?: CreatorSpotlight(
+                            id = dest.peerId,
+                            name = dest.peerName,
+                            region = "Global",
+                            category = "Chat",
+                            languages = "EN",
+                            vibeNoteEn = "",
+                            vibeNoteBn = "",
+                            coverKey = dest.peerCoverKey,
+                            accentHex = 0xFFFF4D6D,
+                            loungeCount = 120
+                        )
+                    viewModel.closeDirectChat()
+                    viewModel.startCallToCreator(creator) { callId ->
+                        destination = LumoDestination.VideoCallRoom(callId)
+                    }
+                },
+                onWatchLive = {
+                    val creator = CommunityDirectoryData.findCreator(dest.peerId)
+                        ?: CommunityDirectoryData.findCreator(dest.peerName)
+                        ?: CreatorSpotlight(
+                            id = dest.peerId,
+                            name = dest.peerName,
+                            region = "Global",
+                            category = "Chat",
+                            languages = "EN",
+                            vibeNoteEn = "Live hangout with ${dest.peerName}",
+                            vibeNoteBn = "${dest.peerName}-এর সাথে ফ্রি লাইভ আড্ডা",
+                            coverKey = dest.peerCoverKey,
+                            accentHex = 0xFFFF4D6D,
+                            loungeCount = 140
+                        )
+                    viewModel.closeDirectChat()
+                    viewModel.openCreatorLive(creator) { roomId ->
+                        destination = LumoDestination.LiveRoom(roomId)
+                    }
+                },
+                onBack = {
+                    viewModel.closeDirectChat()
                     destination = LumoDestination.Home
                 }
             )
@@ -336,20 +433,15 @@ private fun AuthenticatedLumoApp(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
+                                ProfileAvatarImage(
+                                    customPhotoPath = myProfile?.customPhotoPath,
+                                    fallbackCoverKey = myProfile?.avatarKey ?: "south_asian",
+                                    contentDescription = myProfile?.displayName ?: "LumoLive",
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(CoralPrimary, VioletSecondary))),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Videocam,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                        .clickable { activeTab = LumoTab.PROFILE }
+                                )
                                 Text(
                                     text = "LumoLive",
                                     style = MaterialTheme.typography.headlineSmall,
@@ -440,8 +532,8 @@ private fun AuthenticatedLumoApp(
                                 viewModel.enterLiveRoom(room.id, isHost)
                                 destination = LumoDestination.LiveRoom(room.id)
                             },
-                            onStartThemedLive = { title, category, coverKey ->
-                                viewModel.startLiveStream(title, category, coverKey) { roomId ->
+                            onOpenCreatorLive = { creator ->
+                                viewModel.openCreatorLive(creator) { roomId ->
                                     destination = LumoDestination.LiveRoom(roomId)
                                 }
                             },
@@ -456,9 +548,25 @@ private fun AuthenticatedLumoApp(
                             spotlights = viewModel.communitySpotlights,
                             blockedUids = blockedUids,
                             onCallUser = { person ->
-                                viewModel.startCallToUser(person.userId, person.displayName) { callId ->
+                                viewModel.startCallToUser(
+                                    calleeId = person.userId,
+                                    calleeName = person.displayName,
+                                    calleeCoverKey = person.avatarKey
+                                ) { callId ->
                                     destination = LumoDestination.VideoCallRoom(callId)
                                 }
+                            },
+                            onCallCreator = { creator ->
+                                viewModel.startCallToCreator(creator) { callId ->
+                                    destination = LumoDestination.VideoCallRoom(callId)
+                                }
+                            },
+                            onChatCreator = { peerId, peerName, peerCoverKey ->
+                                viewModel.openDirectChat(peerId)
+                                destination = LumoDestination.DirectChat(peerId, peerName, peerCoverKey)
+                            },
+                            onSendGiftToPerson = { peerId, peerName, peerCoverKey, gift, combo ->
+                                viewModel.sendGiftToPerson(peerId, peerName, peerCoverKey, gift, combo)
                             },
                             onCreateCallCode = {
                                 viewModel.createWaitingCallRoom { callId ->
@@ -471,11 +579,7 @@ private fun AuthenticatedLumoApp(
                                 }
                             },
                             onOpenCreatorLounge = { creator ->
-                                viewModel.startLiveStream(
-                                    "${creator.name} • ${creator.category}",
-                                    creator.category,
-                                    creator.coverKey
-                                ) { roomId ->
+                                viewModel.openCreatorLive(creator) { roomId ->
                                     destination = LumoDestination.LiveRoom(roomId)
                                 }
                             },
@@ -485,11 +589,33 @@ private fun AuthenticatedLumoApp(
                             onBlockUser = viewModel::blockUser
                         )
 
+                        LumoTab.CHATS -> ChatHistoryScreen(
+                            copy = copy,
+                            language = language,
+                            threadsState = chatThreadsState,
+                            spotlights = viewModel.communitySpotlights,
+                            onOpenChat = { peerId, peerName, peerCoverKey ->
+                                viewModel.openDirectChat(peerId)
+                                destination = LumoDestination.DirectChat(peerId, peerName, peerCoverKey)
+                            },
+                            onCallCreator = { creator ->
+                                viewModel.startCallToCreator(creator) { callId ->
+                                    destination = LumoDestination.VideoCallRoom(callId)
+                                }
+                            }
+                        )
+
                         LumoTab.PROFILE -> ProfileScreen(
                             copy = copy,
                             language = language,
                             profileState = myProfileState,
                             onToggleLanguage = { viewModel.toggleLanguage(language) },
+                            onPickProfilePhoto = { uri ->
+                                viewModel.updateProfilePhoto(uri, copy.profileSaved)
+                            },
+                            onRemoveProfilePhoto = {
+                                viewModel.clearProfilePhoto(copy.profileSaved)
+                            },
                             onSaveProfile = { name, bio, country, cat, avatarKey, discoverable, online ->
                                 viewModel.saveProfile(
                                     displayName = name,
@@ -537,6 +663,7 @@ private fun TabIcon(tab: LumoTab, selected: Boolean) {
     val icon = when (tab) {
         LumoTab.LIVE -> if (selected) Icons.Filled.LiveTv else Icons.Outlined.LiveTv
         LumoTab.CALLS -> if (selected) Icons.Filled.Videocam else Icons.Outlined.Videocam
+        LumoTab.CHATS -> if (selected) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat
         LumoTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
     }
     Icon(imageVector = icon, contentDescription = null)
@@ -545,5 +672,6 @@ private fun TabIcon(tab: LumoTab, selected: Boolean) {
 private fun tabLabel(tab: LumoTab, copy: com.example.model.LumoCopy): String = when (tab) {
     LumoTab.LIVE -> copy.navLive
     LumoTab.CALLS -> copy.navCalls
+    LumoTab.CHATS -> copy.navChats
     LumoTab.PROFILE -> copy.navProfile
 }

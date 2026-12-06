@@ -81,7 +81,7 @@ fun DiscoverScreen(
     blockedUids: Set<String>,
     onSelectCategory: (String) -> Unit,
     onOpenLiveRoom: (LiveRoom) -> Unit,
-    onStartThemedLive: (String, String, String) -> Unit,
+    onOpenCreatorLive: (CreatorSpotlight) -> Unit,
     onOpenGoLiveDialog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,17 +178,11 @@ fun DiscoverScreen(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(spotlights.take(5), key = { it.id }) { spotlight ->
+                    items(spotlights.take(8), key = { it.id }) { spotlight ->
                         SpotlightStudioCard(
                             spotlight = spotlight,
                             language = language,
-                            onGoLiveLikeThis = {
-                                onStartThemedLive(
-                                    "${spotlight.name} • ${spotlight.category}",
-                                    spotlight.category,
-                                    spotlight.coverKey
-                                )
-                            }
+                            onGoLiveLikeThis = { onOpenCreatorLive(spotlight) }
                         )
                     }
                 }
@@ -294,19 +288,13 @@ fun DiscoverScreen(
             }
         }
 
-        // Pre-added Diverse Creators Grid (always populated, Vero Live style)
+        // Pre-added Diverse Creators Grid (always populated)
         items(filteredSpotlights, key = { "grid_${it.id}" }) { creator ->
             FeaturedCreatorGridCard(
                 creator = creator,
                 language = language,
                 copy = copy,
-                onClick = {
-                    onStartThemedLive(
-                        "${creator.name} • ${creator.category}",
-                        creator.category,
-                        creator.coverKey
-                    )
-                }
+                onClick = { onOpenCreatorLive(creator) }
             )
         }
     }

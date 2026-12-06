@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LiveTv
@@ -54,10 +56,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLanguage
 import com.example.model.CreatorSpotlight
+import com.example.model.GiftSticker
 import com.example.model.LumoCopy
 import com.example.model.PublicProfile
 import com.example.model.UiState
 import com.example.ui.components.FreeBadge
+import com.example.ui.components.FreeGiftPickerSheet
 import com.example.ui.components.ReportAndBlockDialog
 import com.example.ui.components.coverDrawableForKey
 import com.example.ui.theme.AquaFreeAccent
@@ -66,6 +70,12 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceHigh
 import com.example.ui.theme.VioletSecondary
+
+private data class GiftRecipient(
+    val peerId: String,
+    val peerName: String,
+    val peerCoverKey: String
+)
 
 @Composable
 fun PeopleCallScreen(
@@ -76,6 +86,9 @@ fun PeopleCallScreen(
     spotlights: List<CreatorSpotlight>,
     blockedUids: Set<String>,
     onCallUser: (PublicProfile) -> Unit,
+    onCallCreator: (CreatorSpotlight) -> Unit,
+    onChatCreator: (peerId: String, peerName: String, peerCoverKey: String) -> Unit,
+    onSendGiftToPerson: (peerId: String, peerName: String, peerCoverKey: String, gift: GiftSticker, comboCount: Int) -> Unit,
     onCreateCallCode: () -> Unit,
     onJoinCallByCode: (String) -> Unit,
     onOpenCreatorLounge: (CreatorSpotlight) -> Unit,
@@ -86,6 +99,7 @@ fun PeopleCallScreen(
     var callCodeInput by remember { mutableStateOf("") }
     var hostSearchQuery by remember { mutableStateOf("") }
     var reportTarget by remember { mutableStateOf<PublicProfile?>(null) }
+    var giftTarget by remember { mutableStateOf<GiftRecipient?>(null) }
 
     val filteredHosts = remember(spotlights, hostSearchQuery) {
         val q = hostSearchQuery.trim().lowercase()
@@ -243,6 +257,14 @@ fun PeopleCallScreen(
                             person = person,
                             copy = copy,
                             onCall = { onCallUser(person) },
+                            onChat = {
+                                val peerKey = person.userId.removePrefix("spot_user_")
+                                onChatCreator(peerKey, person.displayName, person.avatarKey)
+                            },
+                            onGift = {
+                                val peerKey = person.userId.removePrefix("spot_user_")
+                                giftTarget = GiftRecipient(peerKey, person.displayName, person.avatarKey)
+                            },
                             onReport = { reportTarget = person }
                         )
                     }
@@ -306,9 +328,25 @@ fun PeopleCallScreen(
                 creator = creator,
                 language = language,
                 copy = copy,
+                onCallCreator = { onCallCreator(creator) },
+                onChatCreator = { onChatCreator(creator.id, creator.name, creator.coverKey) },
+                onGiftCreator = {
+                    giftTarget = GiftRecipient(creator.id, creator.name, creator.coverKey)
+                },
                 onOpenLounge = { onOpenCreatorLounge(creator) }
             )
         }
+    }
+
+    giftTarget?.let { target ->
+        FreeGiftPickerSheet(
+            recipientName = target.peerName,
+            language = language,
+            onDismiss = { giftTarget = null },
+            onSendGift = { gift, combo ->
+                onSendGiftToPerson(target.peerId, target.peerName, target.peerCoverKey, gift, combo)
+            }
+        )
     }
 
     reportTarget?.let { target ->
@@ -327,6 +365,9 @@ private fun FeaturedHostCard(
     creator: CreatorSpotlight,
     language: AppLanguage,
     copy: LumoCopy,
+    onCallCreator: () -> Unit,
+    onChatCreator: () -> Unit,
+    onGiftCreator: () -> Unit,
     onOpenLounge: () -> Unit
 ) {
     val accent = Color(creator.accentHex)
@@ -335,72 +376,133 @@ private fun FeaturedHostCard(
         color = ObsidianSurfaceHigh,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(modifier = Modifier.size(58.dp)) {
-                Image(
-                    painter = painterResource(id = coverDrawableForKey(creator.coverKey)),
-                    contentDescription = creator.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .align(Alignment.BottomEnd)
-                        .clip(CircleShape)
-                        .background(AquaFreeAccent)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = creator.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${creator.region} • ${creator.languages}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (language == AppLanguage.BENGALI) creator.vibeNoteBn else creator.vibeNoteEn,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onOpenLounge,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier
-                    .height(42.dp)
-                    .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(accent, VioletSecondary)))
-                    .testTag("featured_host_button_${creator.id}")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(modifier = Modifier.size(58.dp)) {
+                    Image(
+                        painter = painterResource(id = coverDrawableForKey(creator.coverKey)),
+                        contentDescription = creator.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .align(Alignment.BottomEnd)
+                            .clip(CircleShape)
+                            .background(AquaFreeAccent)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = creator.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${creator.region} • ${creator.languages}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (language == AppLanguage.BENGALI) creator.vibeNoteBn else creator.vibeNoteEn,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onCallCreator,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(42.dp)
+                        .clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(CoralPrimary, VioletSecondary)))
+                        .testTag("call_creator_button_${creator.id}")
                 ) {
-                    Icon(Icons.Filled.LiveTv, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(copy.inviteToLounge, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(copy.callFreeButton, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+
+                Button(
+                    onClick = onChatCreator,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianSurface,
+                        contentColor = AquaFreeAccent
+                    ),
+                    border = BorderStroke(1.dp, AquaFreeAccent.copy(alpha = 0.5f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(42.dp)
+                        .testTag("chat_creator_button_${creator.id}")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(copy.chatAction, style = MaterialTheme.typography.labelSmall)
+                }
+
+                Button(
+                    onClick = onOpenLounge,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ObsidianSurface,
+                        contentColor = accent
+                    ),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(42.dp)
+                        .testTag("featured_host_button_${creator.id}")
+                ) {
+                    Icon(Icons.Filled.LiveTv, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(copy.inviteToLounge, style = MaterialTheme.typography.labelSmall)
+                }
+
+                IconButton(
+                    onClick = onGiftCreator,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(VioletSecondary, CoralPrimary)))
+                        .testTag("gift_creator_button_${creator.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CardGiftcard,
+                        contentDescription = copy.sendGiftLabel,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
         }
@@ -412,6 +514,8 @@ private fun PersonCallCard(
     person: PublicProfile,
     copy: LumoCopy,
     onCall: () -> Unit,
+    onChat: () -> Unit,
+    onGift: () -> Unit,
     onReport: () -> Unit
 ) {
     Surface(
@@ -428,7 +532,7 @@ private fun PersonCallCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(58.dp)) {
+            Box(modifier = Modifier.size(56.dp)) {
                 Image(
                     painter = painterResource(id = coverDrawableForKey(person.avatarKey)),
                     contentDescription = person.displayName,
@@ -470,8 +574,28 @@ private fun PersonCallCard(
                 }
             }
             IconButton(
+                onClick = onGift,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CardGiftcard,
+                    contentDescription = copy.sendGiftLabel,
+                    tint = CoralPrimary
+                )
+            }
+            IconButton(
+                onClick = onChat,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = copy.chatAction,
+                    tint = AquaFreeAccent
+                )
+            }
+            IconButton(
                 onClick = onReport,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Flag,
@@ -487,17 +611,17 @@ private fun PersonCallCard(
                 ),
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
-                    .height(44.dp)
+                    .height(42.dp)
                     .clip(CircleShape)
                     .background(Brush.horizontalGradient(listOf(CoralPrimary, VioletSecondary)))
                     .testTag("call_user_button_${person.userId}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(copy.callFreeButton, color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }

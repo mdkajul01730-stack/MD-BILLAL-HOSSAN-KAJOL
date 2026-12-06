@@ -1,8 +1,12 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
 import com.example.R
 import com.example.model.ChatMessage
+import com.example.model.ChatThreadSummary
+import com.example.model.CreatorSpotlight
+import com.example.model.DirectMessage
 import com.example.model.IceCandidateRecord
 import com.example.model.LiveRoom
 import com.example.model.PublicProfile
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
@@ -30,23 +35,28 @@ import kotlin.random.Random
 class LumoRepository private constructor(
     private val db: FirebaseFirestore?,
     private val auth: FirebaseAuth?,
-    isLocalMode: Boolean
+    isLocalMode: Boolean,
+    context: Context? = null
 ) {
     private val localStore: LocalLumoStore? =
-        if (isLocalMode || db == null || auth == null) LocalLumoStore() else null
+        if (isLocalMode || db == null || auth == null) LocalLumoStore(context) else null
 
-    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(db, auth, false)
+    val isLocalOnly: Boolean get() = localStore != null
+
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(db, auth, false, null)
 
     constructor(context: Context) : this(
         db = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
             FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
         } else null,
         auth = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) Firebase.auth else null,
-        isLocalMode = FirebaseApp.getApps(context.applicationContext).isEmpty()
+        isLocalMode = FirebaseApp.getApps(context.applicationContext).isEmpty(),
+        context = context.applicationContext
     )
 
     companion object {
-        fun local(): LumoRepository = LumoRepository(db = null, auth = null, isLocalMode = true)
+        fun local(context: Context? = null): LumoRepository =
+            LumoRepository(db = null, auth = null, isLocalMode = true, context = context?.applicationContext)
     }
 
     private fun requireDb(): FirebaseFirestore =
@@ -267,6 +277,17 @@ class LumoRepository private constructor(
         }
     }
 
+    fun saveProfilePhoto(uri: Uri): Result<String> =
+        localStore?.saveProfilePhoto(uri)
+            ?: Result.failure(UnsupportedOperationException("Photo storage requires local profile store"))
+
+    fun clearProfilePhoto(): Result<Unit> =
+        localStore?.clearProfilePhoto() ?: Result.success(Unit)
+
+    fun signOutLocal() {
+        localStore?.signOutLocal()
+    }
+
     // --- 2. Live Rooms & Live Chat ---
 
     fun observeLiveRooms(): Flow<List<LiveRoom>> =
@@ -341,6 +362,16 @@ class LumoRepository private constructor(
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
             Result.failure(e)
         }
+    }
+
+    suspend fun openCreatorLiveRoom(creator: CreatorSpotlight, useBengali: Boolean): Result<String> {
+        localStore?.let { return it.openCreatorLiveRoom(creator, useBengali) }
+        return createLiveRoom(
+            hostName = creator.name,
+            title = if (useBengali) creator.vibeNoteBn else creator.vibeNoteEn,
+            category = creator.category,
+            coverKey = creator.coverKey
+        )
     }
 
     suspend fun endLiveRoom(roomId: String): Result<Unit> {
@@ -468,6 +499,32 @@ class LumoRepository private constructor(
         }
     }
 
+    // --- 2B. Separate 1-on-1 Chat History ---
+
+    fun observeChatThreads(): Flow<List<ChatThreadSummary>> =
+        localStore?.observeChatThreads() ?: flowOf(emptyList())
+
+    fun observeDirectMessages(peerId: String): Flow<List<DirectMessage>> =
+        localStore?.observeDirectMessages(peerId) ?: flowOf(emptyList())
+
+    fun sendDirectMessage(
+        peerId: String,
+        peerName: String,
+        peerCoverKey: String,
+        text: String
+    ): Result<Unit> =
+        localStore?.sendDirectMessage(peerId, peerName, peerCoverKey, text)
+            ?: Result.failure(UnsupportedOperationException("Direct chat requires local store"))
+
+    fun appendIncomingDirectReply(
+        peerId: String,
+        peerName: String,
+        peerCoverKey: String,
+        text: String
+    ) {
+        localStore?.appendIncomingDirectReply(peerId, peerName, peerCoverKey, text)
+    }
+
     // --- 3. 1-on-1 Free Video Calls & WebRTC Signaling ---
 
     fun observeMyCalls(userId: String): Flow<List<VideoCall>> =
@@ -510,9 +567,10 @@ class LumoRepository private constructor(
     suspend fun createDirectCall(
         callerName: String,
         calleeId: String,
-        calleeName: String
+        calleeName: String,
+        calleeCoverKey: String = ""
     ): Result<String> {
-        localStore?.let { return it.createDirectCall(callerName, calleeId, calleeName) }
+        localStore?.let { return it.createDirectCall(callerName, calleeId, calleeName, calleeCoverKey) }
         val docRef = requireDb().collection("calls").document()
         return try {
             val uid = requireUserId()

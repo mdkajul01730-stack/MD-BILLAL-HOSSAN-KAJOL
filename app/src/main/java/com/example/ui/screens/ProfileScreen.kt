@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -49,10 +61,14 @@ import com.example.model.PublicProfile
 import com.example.model.UiState
 import com.example.ui.components.CategoryChip
 import com.example.ui.components.FreeBadge
+import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.allStudioCoverKeys
 import com.example.ui.components.coverDrawableForKey
+import com.example.ui.theme.AquaFreeAccent
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceHigh
+import com.example.ui.theme.VioletSecondary
 
 @Composable
 fun ProfileScreen(
@@ -60,6 +76,8 @@ fun ProfileScreen(
     language: AppLanguage,
     profileState: UiState<PublicProfile?>,
     onToggleLanguage: () -> Unit,
+    onPickProfilePhoto: (Uri) -> Unit,
+    onRemoveProfilePhoto: () -> Unit,
     onSaveProfile: (
         displayName: String,
         bio: String,
@@ -80,6 +98,14 @@ fun ProfileScreen(
     var avatarKey by remember(profile?.userId) { mutableStateOf(profile?.avatarKey ?: "south_asian") }
     var discoverable by remember(profile?.userId) { mutableStateOf(profile?.discoverable ?: true) }
     var online by remember(profile?.userId) { mutableStateOf(profile?.online ?: true) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickProfilePhoto(uri)
+        }
+    }
 
     LaunchedEffect(profile) {
         if (profile != null && displayName.isBlank()) {
@@ -106,37 +132,127 @@ fun ProfileScreen(
                 color = ObsidianSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = coverDrawableForKey(avatarKey)),
-                        contentDescription = displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = displayName.ifBlank { copy.profileTitle },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        FreeBadge(copy.freeBadge)
-                    }
-                    OutlinedButton(
-                        onClick = onToggleLanguage,
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("profile_language_toggle")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (language == AppLanguage.ENGLISH) "বাংলা" else "EN")
+                        Box(
+                            modifier = Modifier
+                                .size(78.dp)
+                                .clickable {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                                .testTag("profile_avatar_picker")
+                        ) {
+                            ProfileAvatarImage(
+                                customPhotoPath = profile?.customPhotoPath,
+                                fallbackCoverKey = avatarKey,
+                                contentDescription = displayName,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(CoralPrimary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddAPhoto,
+                                    contentDescription = copy.uploadPhoto,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = displayName.ifBlank { copy.profileTitle },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (!profile?.phoneNumber.isNullOrBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Phone, contentDescription = null, tint = AquaFreeAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = profile?.phoneNumber ?: "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AquaFreeAccent
+                                    )
+                                }
+                            }
+                            if (!profile?.email.isNullOrBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Email, contentDescription = null, tint = VioletSecondary, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = profile?.email ?: "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = VioletSecondary
+                                    )
+                                }
+                            }
+                            FreeBadge(copy.freeBadge)
+                        }
+                        OutlinedButton(
+                            onClick = onToggleLanguage,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("profile_language_toggle")
+                        ) {
+                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (language == AppLanguage.ENGLISH) "বাংলা" else "EN")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = VioletSecondary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("upload_profile_photo_button")
+                        ) {
+                            Icon(Icons.Filled.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(copy.uploadPhoto)
+                        }
+
+                        if (!profile?.customPhotoPath.isNullOrBlank()) {
+                            TextButton(
+                                onClick = onRemoveProfilePhoto,
+                                modifier = Modifier
+                                    .height(46.dp)
+                                    .testTag("remove_profile_photo_button")
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = copy.removePhoto, tint = MaterialTheme.colorScheme.error)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(copy.removePhoto, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
@@ -157,7 +273,9 @@ fun ProfileScreen(
                         onValueChange = { if (it.length <= 60) displayName = it },
                         label = { Text(copy.displayNameLabel) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_name_input")
                     )
                     OutlinedTextField(
                         value = bio,
@@ -203,26 +321,28 @@ fun ProfileScreen(
                     }
 
                     Text(copy.themeArtLabel, style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        listOf("south_asian", "east_asian", "afro_latina").forEach { key ->
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(72.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { avatarKey = key },
-                                shape = RoundedCornerShape(16.dp),
-                                border = if (avatarKey == key) BorderStroke(2.dp, CoralPrimary) else null
-                            ) {
-                                Image(
-                                    painter = painterResource(id = coverDrawableForKey(key)),
-                                    contentDescription = key,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                    allStudioCoverKeys.chunked(4).forEach { rowKeys ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowKeys.forEach { key ->
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { avatarKey = key },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = if (avatarKey == key) BorderStroke(2.5.dp, CoralPrimary) else null
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = coverDrawableForKey(key)),
+                                        contentDescription = key,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
                     }

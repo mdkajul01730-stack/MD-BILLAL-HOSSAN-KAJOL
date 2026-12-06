@@ -6,6 +6,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
@@ -69,12 +79,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.model.AppLanguage
 import com.example.model.ChatMessage
+import com.example.model.GiftSticker
 import com.example.model.LiveRoom
 import com.example.model.LumoCopy
 import com.example.model.UiState
 import com.example.ui.components.CameraPreviewBox
 import com.example.ui.components.FreeBadge
+import com.example.ui.components.FreeGiftPickerSheet
+import com.example.ui.components.GiftBurstEvent
+import com.example.ui.components.GiftCelebrationOverlay
 import com.example.ui.components.LivePulsePill
 import com.example.ui.components.ReportAndBlockDialog
 import com.example.ui.components.coverDrawableForKey
@@ -88,11 +103,15 @@ import kotlinx.coroutines.delay
 fun LiveRoomScreen(
     roomId: String,
     currentUserId: String,
+    currentDisplayName: String,
+    language: AppLanguage,
     copy: LumoCopy,
     roomState: UiState<LiveRoom?>,
     messagesState: UiState<List<ChatMessage>>,
     onSendMessage: (String) -> Unit,
     onSendReaction: (String) -> Unit,
+    onSendGift: (hostName: String, gift: GiftSticker, comboCount: Int) -> Unit,
+    onCommunityPulse: (senderName: String, text: String) -> Unit = { _, _ -> },
     onReportRoom: (String, String) -> Unit,
     onBlockHost: (String) -> Unit,
     onLeaveRoom: (isHost: Boolean) -> Unit
@@ -120,6 +139,8 @@ fun LiveRoomScreen(
     var isCamOn by remember { mutableStateOf(true) }
     var chatInput by remember { mutableStateOf("") }
     var floatingBurst by remember { mutableStateOf<String?>(null) }
+    var activeGiftBurst by remember { mutableStateOf<GiftBurstEvent?>(null) }
+    var showGiftSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
 
     val chatListState = rememberLazyListState()
@@ -136,9 +157,65 @@ fun LiveRoomScreen(
         }
     }
 
+    LaunchedEffect(activeGiftBurst?.id) {
+        if (activeGiftBurst != null) {
+            delay(2500)
+            activeGiftBurst = null
+        }
+    }
+
+    // Keep creator live broadcast feeling alive with periodic viewer comments when watching
+    LaunchedEffect(roomId, isHost, room?.hostName) {
+        val hostName = room?.hostName ?: return@LaunchedEffect
+        if (isHost) return@LaunchedEffect
+        val viewerPulses = listOf(
+            hostName to "সবাইকে স্বাগতম আমার লাইভে! ❤️",
+            "Tanvir" to "দারুণ লাগছে ভাই/আপু 🔥",
+            "Nusrat" to "আজকের লাইভ অনেক সুন্দর ✨",
+            hostName to "Thank you all for joining free live! 🌹",
+            "Mateo" to "Hello from Brazil! 👏"
+        )
+        var step = 0
+        while (true) {
+            delay(4800)
+            val (sender, text) = viewerPulses[step % viewerPulses.size]
+            onCommunityPulse(sender, text)
+            step++
+        }
+    }
+
     BackHandler {
         onLeaveRoom(isHost)
     }
+
+    val stageMotion = rememberInfiniteTransition(label = "live_stage_motion")
+    val stageScale by stageMotion.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "stage_scale"
+    )
+    val eqBar1 by stageMotion.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val eqBar2 by stageMotion.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(510), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val eqBar3 by stageMotion.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(370), RepeatMode.Reverse),
+        label = "eq3"
+    )
 
     Box(
         modifier = Modifier
@@ -158,7 +235,12 @@ fun LiveRoomScreen(
                 painter = painterResource(id = coverDrawableForKey(room?.coverKey ?: "south_asian")),
                 contentDescription = room?.title ?: "Live stream",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = stageScale
+                        scaleY = stageScale
+                    }
             )
         }
 
@@ -284,6 +366,34 @@ fun LiveRoomScreen(
                         )
                     }
                 }
+                if (!isHost) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ObsidianBg.copy(alpha = 0.68f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            listOf(eqBar1, eqBar2, eqBar3).forEach { barHeight ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height((12 * barHeight).dp.coerceAtLeast(4.dp))
+                                        .clip(CircleShape)
+                                        .background(AquaFreeAccent)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = copy.liveWatchingLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AquaFreeAccent
+                            )
+                        }
+                    }
+                }
             }
 
             if (isHost && !hasCamMicPerms) {
@@ -339,6 +449,15 @@ fun LiveRoomScreen(
             }
         }
 
+        // Floating Gift Celebration Overlay
+        GiftCelebrationOverlay(
+            burst = activeGiftBurst,
+            language = language,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 20.dp)
+        )
+
         // Bottom Live Chat & Controls
         Column(
             modifier = Modifier
@@ -353,13 +472,15 @@ fun LiveRoomScreen(
                 state = chatListState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 210.dp),
+                    .heightIn(max = 200.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->
+                    val isGiftMsg = msg.text.startsWith("🎁")
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = ObsidianBg.copy(alpha = 0.62f)
+                        color = if (isGiftMsg) VioletSecondary.copy(alpha = 0.72f) else ObsidianBg.copy(alpha = 0.62f),
+                        border = if (isGiftMsg) BorderStroke(1.dp, AquaFreeAccent.copy(alpha = 0.7f)) else null
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -381,13 +502,48 @@ fun LiveRoomScreen(
                 }
             }
 
-            // Free Reactions Row (0 Coins!)
+            // Free Reactions + Gift Picker Trigger Row (0 Coins!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Brush.horizontalGradient(listOf(CoralPrimary, VioletSecondary)))
+                            .clickable { showGiftSheet = true }
+                            .testTag("live_open_gift_sheet")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CardGiftcard,
+                                contentDescription = copy.sendGiftLabel,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = copy.sendGiftLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
                     listOf("Heart", "Rose", "Star", "Clap").forEach { gift ->
                         val emojiLabel = when (gift) {
                             "Heart" -> "❤️ Love"
@@ -418,6 +574,7 @@ fun LiveRoomScreen(
                 }
 
                 if (isHost && hasCamMicPerms) {
+                    Spacer(modifier = Modifier.width(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(
                             onClick = { isMicOn = !isMicOn },
@@ -465,7 +622,7 @@ fun LiveRoomScreen(
                 }
             }
 
-            // Chat Input
+            // Chat Input + Gift Icon
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -489,6 +646,16 @@ fun LiveRoomScreen(
                         .weight(1f)
                         .testTag("live_chat_input")
                 )
+                IconButton(
+                    onClick = { showGiftSheet = true },
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(VioletSecondary, CoralPrimary)))
+                        .testTag("live_gift_icon_button")
+                ) {
+                    Icon(Icons.Filled.CardGiftcard, contentDescription = copy.sendGiftLabel, tint = Color.White)
+                }
                 Button(
                     onClick = {
                         if (chatInput.isNotBlank()) {
@@ -500,13 +667,32 @@ fun LiveRoomScreen(
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary),
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(50.dp)
                         .testTag("live_chat_send_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = copy.send, tint = Color.White)
                 }
             }
         }
+    }
+
+    if (showGiftSheet) {
+        val targetHost = room?.hostName ?: "Live Host"
+        FreeGiftPickerSheet(
+            recipientName = targetHost,
+            language = language,
+            onDismiss = { showGiftSheet = false },
+            onSendGift = { gift, combo ->
+                activeGiftBurst = GiftBurstEvent(
+                    id = System.currentTimeMillis(),
+                    senderName = currentDisplayName,
+                    recipientName = targetHost,
+                    gift = gift,
+                    comboCount = combo
+                )
+                onSendGift(targetHost, gift, combo)
+            }
+        )
     }
 
     if (showReportDialog && room != null) {

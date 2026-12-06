@@ -48,45 +48,69 @@ object CommunityDirectoryData {
     )
 
     private val pools = listOf(
-        // 10 * 6 = 60 creators
+        // 7 * 5 = 35 South Asian female creators
         PoolSpec(
-            firstNames = listOf("Ananya", "Nusrat", "Tasnim", "Fariha", "Sabina", "Mehjabin", "Priya", "Shreya", "Sadia", "Mim"),
-            lastNames = listOf("Rahman", "Jahan", "Ahmed", "Akter", "Chowdhury", "Sultana"),
-            regions = listOf("Dhaka • Bangladesh", "Chattogram • Bangladesh", "Sylhet • Bangladesh", "Rajshahi • Bangladesh", "Khulna • Bangladesh", "Kolkata • India"),
+            firstNames = listOf("Ananya", "Nusrat", "Tasnim", "Fariha", "Sabina", "Mehjabin", "Priya"),
+            lastNames = listOf("Rahman", "Jahan", "Ahmed", "Chowdhury", "Sultana"),
+            regions = listOf("Dhaka • Bangladesh", "Chattogram • Bangladesh", "Sylhet • Bangladesh", "Rajshahi • Bangladesh", "Kolkata • India"),
             languages = "বাংলা • EN",
             coverKey = "south_asian"
         ),
-        // 8 * 5 = 40 creators
+        // 5 * 5 = 25 South Asian male creators
         PoolSpec(
-            firstNames = listOf("Mei", "Hana", "Sora", "Yuna", "Aoi", "Linh", "Putri", "Maya"),
+            firstNames = listOf("Arif", "Tanvir", "Rafiq", "Farhan", "Nabil"),
+            lastNames = listOf("Hasan", "Islam", "Karim", "Hossain", "Mahmud"),
+            regions = listOf("Dhaka • Bangladesh", "Khulna • Bangladesh", "Sylhet • Bangladesh", "Chattogram • Bangladesh", "Kolkata • India"),
+            languages = "বাংলা • EN",
+            coverKey = "south_asian_male"
+        ),
+        // 7 * 5 = 35 East Asian creators
+        PoolSpec(
+            firstNames = listOf("Mei", "Hana", "Sora", "Yuna", "Aoi", "Linh", "Putri"),
             lastNames = listOf("Lin", "Sato", "Kim", "Chen", "Nguyen"),
-            regions = listOf("Seoul • South Korea", "Tokyo • Japan", "Taipei • Taiwan", "Hanoi • Vietnam", "Jakarta • Indonesia", "Singapore"),
+            regions = listOf("Seoul • South Korea", "Tokyo • Japan", "Taipei • Taiwan", "Hanoi • Vietnam", "Singapore"),
             languages = "EN • ASIAN",
             coverKey = "east_asian"
         ),
-        // 8 * 5 = 40 creators
+        // 5 * 5 = 25 Latino male creators
         PoolSpec(
-            firstNames = listOf("Camila", "Sofía", "Valeria", "Lucía", "Elena", "Isabella", "Clara", "Mila"),
-            lastNames = listOf("Santos", "Morales", "Silva", "Rossi", "Novak"),
-            regions = listOf("São Paulo • Brazil", "Madrid • Spain", "Buenos Aires • Argentina", "Rome • Italy", "Prague • Czechia"),
+            firstNames = listOf("Mateo", "Lucas", "Diego", "Thiago", "Rafael"),
+            lastNames = listOf("Silva", "Morales", "Gomez", "Castro", "Rojas"),
+            regions = listOf("São Paulo • Brazil", "Madrid • Spain", "Buenos Aires • Argentina", "Mexico City • Mexico", "Bogotá • Colombia"),
+            languages = "EN • ES/PT",
+            coverKey = "latino_male"
+        ),
+        // 6 * 5 = 30 Afro-Latina creators
+        PoolSpec(
+            firstNames = listOf("Camila", "Sofía", "Valeria", "Lucía", "Isabella", "Mila"),
+            lastNames = listOf("Santos", "Cruz", "Reyes", "Vega", "Mendoza"),
+            regions = listOf("Rio • Brazil", "Havana • Cuba", "San Juan • PR", "Panama City • PA", "Lima • Peru"),
             languages = "EN • ES/PT",
             coverKey = "afro_latina"
         ),
-        // 6 * 5 = 30 creators
+        // 4 * 5 = 20 European artist creators
         PoolSpec(
-            firstNames = listOf("Zara", "Layla", "Amina", "Nadia", "Yasmin", "Salma"),
-            lastNames = listOf("Al-Mansoor", "Hassan", "Karim", "Nasser", "Farah"),
+            firstNames = listOf("Elena", "Clara", "Freya", "Astrid"),
+            lastNames = listOf("Rossi", "Novak", "Lindqvist", "Laurent"),
+            regions = listOf("Rome • Italy", "Prague • Czechia", "Paris • France", "Stockholm • Sweden", "Vienna • Austria"),
+            languages = "EN • EU",
+            coverKey = "european_artist"
+        ),
+        // 3 * 5 = 15 Arab/Turkish creators
+        PoolSpec(
+            firstNames = listOf("Zara", "Layla", "Yasmin"),
+            lastNames = listOf("Al-Mansoor", "Hassan", "Nasser", "Demir", "Farah"),
             regions = listOf("Dubai • UAE", "Cairo • Egypt", "Amman • Jordan", "Doha • Qatar", "Istanbul • Turkey"),
             languages = "EN • AR/TR",
-            coverKey = "south_asian"
+            coverKey = "arab_turkish"
         ),
-        // 6 * 5 = 30 creators
+        // 3 * 5 = 15 African female creators
         PoolSpec(
-            firstNames = listOf("Amara", "Zuri", "Nia", "Kendra", "Tolu", "Abeni"),
+            firstNames = listOf("Amara", "Zuri", "Nia"),
             lastNames = listOf("Okafor", "Mensah", "Diallo", "Bello", "Kamau"),
             regions = listOf("Lagos • Nigeria", "Accra • Ghana", "Nairobi • Kenya", "Dakar • Senegal", "Cape Town • South Africa"),
             languages = "EN • AF",
-            coverKey = "afro_latina"
+            coverKey = "african_female"
         )
     )
 
@@ -119,5 +143,10 @@ object CommunityDirectoryData {
                 }
             }
         }
+    }
+
+    fun findCreator(idOrName: String): CreatorSpotlight? {
+        val clean = idOrName.removePrefix("spot_host_").removePrefix("spot_user_").removePrefix("creator_live_")
+        return creators.firstOrNull { it.id == clean || it.name.equals(clean, ignoreCase = true) }
     }
 }

@@ -29,6 +29,8 @@ data class UserAccount(
     val userId: String = "",
     val displayName: String = "",
     val email: String = "",
+    val phoneNumber: String = "",
+    val authMethod: String = "",
     val preferredLanguage: String = "en",
     val blockedUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -45,6 +47,9 @@ data class PublicProfile(
     val category: String = "Chat",
     val country: String = "",
     val avatarKey: String = "south_asian",
+    val customPhotoPath: String = "",
+    val phoneNumber: String = "",
+    val email: String = "",
     val discoverable: Boolean = true,
     val online: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -88,6 +93,7 @@ data class VideoCall(
     val callerName: String = "",
     val calleeId: String = "",
     val calleeName: String = "",
+    val calleeCoverKey: String = "south_asian",
     val callCode: String = "",
     val participantUids: List<String> = emptyList(),
     val status: String = "waiting",
@@ -121,4 +127,25 @@ data class CreatorSpotlight(
     val coverKey: String,
     val accentHex: Long,
     val loungeCount: Int
+)
+
+data class DirectMessage(
+    val id: String,
+    val peerId: String,
+    val peerName: String,
+    val peerCoverKey: String,
+    val senderId: String,
+    val text: String,
+    val timestampMillis: Long,
+    val isOutgoing: Boolean
+)
+
+data class ChatThreadSummary(
+    val peerId: String,
+    val peerName: String,
+    val peerCoverKey: String,
+    val peerRegion: String,
+    val lastMessage: String,
+    val lastTimestampMillis: Long,
+    val unreadCount: Int = 0
 )

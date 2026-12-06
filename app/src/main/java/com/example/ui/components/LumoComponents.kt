@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -78,7 +79,58 @@ import com.example.ui.theme.VioletSecondary
 fun coverDrawableForKey(key: String): Int = when (key) {
     "east_asian" -> R.drawable.img_creator_east_asian
     "afro_latina" -> R.drawable.img_creator_afro_latina
+    "south_asian_male" -> R.drawable.creator_south_asian_male_1796543922025
+    "arab_turkish" -> R.drawable.creator_arab_turkish_1796543922614
+    "african_female" -> R.drawable.creator_african_female_1796543922931
+    "latino_male" -> R.drawable.creator_latino_male_1796543923156
+    "european_artist" -> R.drawable.creator_european_artist_1796543924252
     else -> R.drawable.img_creator_south_asian
+}
+
+val allStudioCoverKeys: List<String> = listOf(
+    "south_asian",
+    "south_asian_male",
+    "east_asian",
+    "afro_latina",
+    "arab_turkish",
+    "african_female",
+    "latino_male",
+    "european_artist"
+)
+
+@Composable
+fun ProfileAvatarImage(
+    customPhotoPath: String?,
+    fallbackCoverKey: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    val fileStamp = remember(customPhotoPath) {
+        if (customPhotoPath.isNullOrBlank()) 0L
+        else runCatching { java.io.File(customPhotoPath).takeIf { it.exists() }?.lastModified() ?: 0L }.getOrDefault(0L)
+    }
+    val customBitmap = remember(customPhotoPath, fileStamp) {
+        if (customPhotoPath.isNullOrBlank() || fileStamp == 0L) null
+        else runCatching {
+            android.graphics.BitmapFactory.decodeFile(customPhotoPath)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Image(
+            painter = painterResource(id = coverDrawableForKey(fallbackCoverKey)),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    }
 }
 
 @Composable

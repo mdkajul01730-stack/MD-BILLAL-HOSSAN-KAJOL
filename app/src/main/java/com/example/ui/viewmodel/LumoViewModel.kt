@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,7 +8,10 @@ import com.example.data.CommunityDirectoryData
 import com.example.data.LumoRepository
 import com.example.model.AppLanguage
 import com.example.model.ChatMessage
+import com.example.model.ChatThreadSummary
 import com.example.model.CreatorSpotlight
+import com.example.model.DirectMessage
+import com.example.model.GiftSticker
 import com.example.model.IceCandidateRecord
 import com.example.model.LiveRoom
 import com.example.model.PublicProfile
@@ -17,6 +21,7 @@ import com.example.model.VideoCall
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,6 +43,7 @@ class LumoViewModel(
 ) : ViewModel() {
 
     val communitySpotlights: List<CreatorSpotlight> = CommunityDirectoryData.creators
+    val isLocalMode: Boolean get() = repository.isLocalOnly
 
     val userAccountState: StateFlow<UiState<UserAccount?>> = repository.observeUserAccount(currentUserId)
         .asUiState("Error observing account")
@@ -54,6 +60,9 @@ class LumoViewModel(
     val myCallsState: StateFlow<UiState<List<VideoCall>>> = repository.observeMyCalls(currentUserId)
         .asUiState("Error observing video calls")
 
+    val chatThreadsState: StateFlow<UiState<List<ChatThreadSummary>>> = repository.observeChatThreads()
+        .asUiState("Error observing chat history")
+
     private val _selectedCategory = MutableStateFlow("All")
     val selectedCategory: StateFlow<String> = _selectedCategory.asStateFlow()
 
@@ -62,6 +71,9 @@ class LumoViewModel(
 
     private val _activeCallId = MutableStateFlow<String?>(null)
     val activeCallId: StateFlow<String?> = _activeCallId.asStateFlow()
+
+    private val _activeChatPeerId = MutableStateFlow<String?>(null)
+    val activeChatPeerId: StateFlow<String?> = _activeChatPeerId.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -96,6 +108,14 @@ class LumoViewModel(
             else repository.observeIceCandidates(callId, currentUserId)
                 .map { UiState.Success(it) as UiState<List<IceCandidateRecord>> }
                 .catchFirestore("Error observing ICE candidates")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Success(emptyList()))
+
+    val activeDirectMessagesState: StateFlow<UiState<List<DirectMessage>>> = _activeChatPeerId
+        .flatMapLatest { peerId ->
+            if (peerId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeDirectMessages(peerId).map { UiState.Success(it) as UiState<List<DirectMessage>> }
+                .catchFirestore("Error observing direct chat")
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Success(emptyList()))
 
@@ -137,6 +157,11 @@ class LumoViewModel(
             ?: initialDisplayName.ifBlank { "Creator" }
     }
 
+    fun currentLanguage(): AppLanguage {
+        val account = (userAccountState.value as? UiState.Success)?.data
+        return AppLanguage.fromCode(account?.preferredLanguage)
+    }
+
     // --- Live Room Actions ---
 
     fun startLiveStream(title: String, category: String, coverKey: String, onCreated: (String) -> Unit) {
@@ -152,6 +177,25 @@ class LumoViewModel(
                 onCreated(roomId)
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "Could not start live stream"
+            }
+        }
+    }
+
+    fun openCreatorLive(creator: CreatorSpotlight, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            val useBengali = currentLanguage() == AppLanguage.BENGALI
+            val result = repository.openCreatorLiveRoom(creator, useBengali)
+            result.onSuccess { roomId ->
+                _activeRoomId.value = roomId
+                repository.sendRoomMessage(
+                    roomId,
+                    currentDisplayName(),
+                    if (useBengali) "লাইভে যুক্ত হয়েছেন!" else "Joined the live!",
+                    "join"
+                )
+                onOpened(roomId)
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Could not open creator live"
             }
         }
     }
@@ -188,6 +232,12 @@ class LumoViewModel(
         }
     }
 
+    fun sendLiveCommunityPulse(roomId: String, senderName: String, text: String) {
+        viewModelScope.launch {
+            repository.sendRoomMessage(roomId, senderName, text, "chat")
+        }
+    }
+
     fun sendFreeReaction(roomId: String, reactionText: String) {
         viewModelScope.launch {
             repository.sendRoomReaction(roomId, currentDisplayName(), reactionText).onFailure {
@@ -196,14 +246,169 @@ class LumoViewModel(
         }
     }
 
+    fun sendLiveGift(roomId: String, hostName: String, gift: GiftSticker, comboCount: Int) {
+        val lang = currentLanguage()
+        val giftTitle = if (lang == AppLanguage.BENGALI) gift.nameBn else gift.nameEn
+        val label = if (lang == AppLanguage.BENGALI) {
+            "🎁 ফ্রি গিভ পাঠিয়েছেন: ${gift.emoji} $giftTitle x$comboCount"
+        } else {
+            "🎁 Sent Free Gift: ${gift.emoji} $giftTitle x$comboCount"
+        }
+        viewModelScope.launch {
+            repository.sendRoomReaction(roomId, currentDisplayName(), label)
+                .onSuccess {
+                    _statusBanner.value = if (lang == AppLanguage.BENGALI) {
+                        "$hostName-কে ${gift.emoji} $giftTitle x$comboCount ফ্রি গিভ পাঠানো হয়েছে!"
+                    } else {
+                        "Sent ${gift.emoji} $giftTitle x$comboCount free gift to $hostName!"
+                    }
+                }
+                .onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Gift failed"
+                }
+        }
+    }
+
+    fun sendGiftToPerson(
+        peerId: String,
+        peerName: String,
+        peerCoverKey: String,
+        gift: GiftSticker,
+        comboCount: Int
+    ) {
+        val lang = currentLanguage()
+        val giftTitle = if (lang == AppLanguage.BENGALI) gift.nameBn else gift.nameEn
+        val giftMessage = if (lang == AppLanguage.BENGALI) {
+            "🎁 ফ্রি গিভ: ${gift.emoji} $giftTitle (x$comboCount) • ১০০% ফ্রি"
+        } else {
+            "🎁 Free Gift: ${gift.emoji} $giftTitle (x$comboCount) • 100% Free"
+        }
+        viewModelScope.launch {
+            if (repository.isLocalOnly) {
+                repository.sendDirectMessage(peerId, peerName, peerCoverKey, giftMessage)
+                    .onSuccess {
+                        _statusBanner.value = if (lang == AppLanguage.BENGALI) {
+                            "$peerName-কে ${gift.emoji} $giftTitle x$comboCount ফ্রি গিভ পাঠানো হয়েছে!"
+                        } else {
+                            "Sent ${gift.emoji} $giftTitle x$comboCount free gift to $peerName!"
+                        }
+                        val myName = currentDisplayName()
+                        viewModelScope.launch {
+                            delay(950)
+                            val thanks = if (lang == AppLanguage.BENGALI) {
+                                "অসংখ্য ধন্যবাদ $myName! ${gift.emoji} $giftTitle গিভটি পেয়ে অনেক ভালো লাগলো ❤️🙏"
+                            } else {
+                                "Thank you so much $myName for the ${gift.emoji} $giftTitle gift! ❤️🙏"
+                            }
+                            repository.appendIncomingDirectReply(peerId, peerName, peerCoverKey, thanks)
+                        }
+                    }
+            } else {
+                _statusBanner.value = "Sent ${gift.emoji} $giftTitle x$comboCount to $peerName!"
+            }
+        }
+    }
+
+    // --- 1-on-1 Direct Chat Actions ---
+
+    fun openDirectChat(peerId: String) {
+        _activeChatPeerId.value = peerId
+    }
+
+    fun closeDirectChat() {
+        _activeChatPeerId.value = null
+    }
+
+    fun sendDirectMessage(
+        peerId: String,
+        peerName: String,
+        peerCoverKey: String,
+        text: String
+    ) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            repository.sendDirectMessage(peerId, peerName, peerCoverKey, text)
+                .onSuccess {
+                    // Schedule friendly creator reply in local mode so 1-on-1 chat feels responsive
+                    if (repository.isLocalOnly) {
+                        val lang = currentLanguage()
+                        val myName = currentDisplayName()
+                        val trimmed = text.trim()
+                        viewModelScope.launch {
+                            delay(950)
+                            val reply = buildCreatorReply(peerName, myName, trimmed, lang)
+                            repository.appendIncomingDirectReply(peerId, peerName, peerCoverKey, reply)
+                        }
+                    }
+                }
+                .onFailure {
+                    _statusBanner.value = it.localizedMessage ?: "Failed to send message"
+                }
+        }
+    }
+
+    private fun buildCreatorReply(
+        creatorName: String,
+        userName: String,
+        userMessage: String,
+        lang: AppLanguage
+    ): String {
+        val lower = userMessage.lowercase()
+        val firstCreator = creatorName.substringBefore(" ")
+        return if (lang == AppLanguage.BENGALI) {
+            when {
+                lower.contains("call") || lower.contains("কল") ->
+                    "হ্যাঁ $userName! উপরের ভিডিও কল বাটনে ট্যাপ করুন, আমি রিসিভ করছি 📹"
+                lower.contains("live") || lower.contains("লাইভ") ->
+                    "আমি এখন লাইভে আছি! চাইলে আমার লাইভ রুমে জয়েন করতে পারেন ✨"
+                lower.contains("hi") || lower.contains("hello") || lower.contains("হ্যালো") || lower.contains("সালাম") ->
+                    "হ্যালো $userName! কেমন আছেন? কথা বলতে ভালো লাগছে 😊"
+                else ->
+                    "ধন্যবাদ $userName! আমি $firstCreator — ফ্রি চ্যাট বা ভিডিও কলে যুক্ত থাকতে পারেন 💬"
+            }
+        } else {
+            when {
+                lower.contains("call") ->
+                    "Sure $userName! Tap the Video Call button above and I'll pick right up 📹"
+                lower.contains("live") ->
+                    "I'm live right now! Tap Live above to watch and hang out ✨"
+                lower.contains("hi") || lower.contains("hello") || lower.contains("hey") ->
+                    "Hey $userName! So nice to hear from you — how's your day going? 😊"
+                else ->
+                    "Thanks for messaging, $userName! Let's chat anytime or hop on a free video call 💬"
+            }
+        }
+    }
+
     // --- 1-on-1 Video Call Actions ---
 
-    fun startCallToUser(calleeId: String, calleeName: String, onCreated: (String) -> Unit) {
+    fun startCallToCreator(creator: CreatorSpotlight, onCreated: (String) -> Unit) {
+        startCallToUser(
+            calleeId = "spot_user_${creator.id}",
+            calleeName = creator.name,
+            calleeCoverKey = creator.coverKey,
+            onCreated = onCreated
+        )
+    }
+
+    fun startCallToUser(
+        calleeId: String,
+        calleeName: String,
+        calleeCoverKey: String = "",
+        onCreated: (String) -> Unit
+    ) {
         viewModelScope.launch {
-            val result = repository.createDirectCall(currentDisplayName(), calleeId, calleeName)
+            val result = repository.createDirectCall(currentDisplayName(), calleeId, calleeName, calleeCoverKey)
             result.onSuccess { callId ->
                 _activeCallId.value = callId
                 onCreated(callId)
+                // Auto-answer local / community creator calls after brief ring so calls pick up reliably
+                if (calleeId.isNotBlank() && (repository.isLocalOnly || calleeId.startsWith("spot_"))) {
+                    viewModelScope.launch {
+                        delay(1800)
+                        repository.answerCall(callId)
+                    }
+                }
             }.onFailure {
                 _statusBanner.value = it.localizedMessage ?: "Unable to place video call"
             }
@@ -211,7 +416,7 @@ class LumoViewModel(
     }
 
     fun createWaitingCallRoom(onCreated: (String) -> Unit) {
-        startCallToUser("", "", onCreated)
+        startCallToUser("", "", "", onCreated)
     }
 
     fun joinCallWithCode(code: String, onJoined: (String) -> Unit) {
@@ -276,6 +481,21 @@ class LumoViewModel(
 
     // --- Profile & Safety Actions ---
 
+    fun updateProfilePhoto(uri: Uri, savedMessage: String) {
+        viewModelScope.launch {
+            repository.saveProfilePhoto(uri)
+                .onSuccess { _statusBanner.value = savedMessage }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to save photo" }
+        }
+    }
+
+    fun clearProfilePhoto(savedMessage: String) {
+        viewModelScope.launch {
+            repository.clearProfilePhoto()
+                .onSuccess { _statusBanner.value = savedMessage }
+        }
+    }
+
     fun saveProfile(
         displayName: String,
         bio: String,
@@ -312,6 +532,7 @@ class LumoViewModel(
     fun prepareSignOut() {
         viewModelScope.launch {
             repository.setOnlineStatus(false)
+            repository.signOutLocal()
         }
     }
 
